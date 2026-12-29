@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ops Desk — how the backend works</title>
+<style>
+  :root{
+    --bg:#f6f5f2; --panel:#fff; --sunk:#edebe6; --ink:#1a1c1a; --muted:#6d7370; --line:#d6d4ce;
+    --det:#5a6b7a; --det-bg:#e8edf1;
+    --llm:#5b4a8a; --llm-bg:#ece8f6;
+    --agent:#2b5f9e; --agent-bg:#e3ecf7;
+    --gate:#9a6212; --gate-bg:#fbf0e0;
+    --ok:#1d6f4f; --ok-bg:#e2efe8;
+    --deny:#a23c31; --deny-bg:#fae9e6;
+    --human:#1d6f4f;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#141614; --panel:#1d201e; --sunk:#111312; --ink:#e9ebe9; --muted:#99a09c; --line:#2f3432;
+      --det:#9fb3c4; --det-bg:#1b242b;
+      --llm:#a99adb; --llm-bg:#221d33;
+      --agent:#6ba3e0; --agent-bg:#17273a;
+      --gate:#dca75a; --gate-bg:#31270f;
+      --ok:#5cb48c; --ok-bg:#162c23;
+      --deny:#e0837a; --deny-bg:#361d1a;
+      --human:#5cb48c;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:14.5px/1.6 ui-sans-serif,-apple-system,"Segoe UI",system-ui,sans-serif}
+  .wrap{max-width:1000px;margin:0 auto;padding:28px 20px 80px}
+  h1{font-size:22px;margin:0 0 5px;letter-spacing:-.01em}
+  .lede{color:var(--muted);margin:0 0 6px;font-size:13.5px;max-width:70ch}
+  a{color:var(--agent)}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+     margin:34px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  p.note{font-size:13px;color:var(--muted);max-width:74ch}
+  code{font:12.5px ui-monospace,Menlo,monospace;background:var(--sunk);padding:1px 5px;
+       border-radius:4px}
+
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;margin:14px 0 4px}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .sw{width:12px;height:12px;border-radius:3px;border:1.5px solid}
+  .sw.d{background:var(--det-bg);border-color:var(--det)}
+  .sw.l{background:var(--llm-bg);border-color:var(--llm)}
+  .sw.a{background:var(--agent-bg);border-color:var(--agent)}
+  .sw.g{background:var(--gate-bg);border-color:var(--gate)}
+
+  /* ---- pipeline ---- */
+  .pipe{display:flex;flex-direction:column;gap:0;margin-top:6px}
+  .row{display:flex;gap:14px;align-items:stretch}
+  .box{border:1.5px solid var(--det);background:var(--det-bg);border-radius:9px;
+       padding:11px 14px;flex:1;min-width:0}
+  .box.llm{border-color:var(--llm);background:var(--llm-bg)}
+  .box.agent{border-color:var(--agent);background:var(--agent-bg)}
+  .box.gate{border-color:var(--gate);background:var(--gate-bg)}
+  .box .tag{font:10px ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:.07em;
+            color:var(--det);font-weight:700}
+  .box.llm .tag{color:var(--llm)} .box.agent .tag{color:var(--agent)} .box.gate .tag{color:var(--gate)}
+  .box .ttl{font-weight:700;font-size:14.5px;margin:2px 0 4px}
+  .box .bd{font-size:12.5px;color:var(--muted);line-height:1.55}
+  .box .file{font:11px ui-monospace,Menlo,monospace;color:var(--muted);margin-top:6px;
+             padding-top:5px;border-top:1px dashed var(--line)}
+  .arrow{height:20px;display:flex;align-items:center;justify-content:center;color:var(--muted);
+         font-size:15px;line-height:1}
+  .branch{display:flex;gap:12px;margin:0}
+  .branch .box{flex:1}
+  .exit{border-style:dashed}
+
+  /* ---- layers ---- */
+  .layers{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  @media (max-width:800px){.layers{grid-template-columns:1fr}}
+  .layer{border:1.5px solid var(--line);border-radius:9px;background:var(--panel);padding:13px 15px}
+  .layer .n{font:11px ui-monospace,Menlo,monospace;color:var(--muted);font-weight:700}
+  .layer h4{margin:3px 0 6px;font-size:14px}
+  .layer p{margin:0;font-size:12.5px;color:var(--muted)}
+  .layer .ex{margin-top:8px;font:11.5px ui-monospace,Menlo,monospace;background:var(--sunk);
+             padding:7px 9px;border-radius:6px;color:var(--ink);white-space:pre-wrap}
+
+  /* ---- lifecycle ---- */
+  .life{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .st{border:1.5px solid var(--line);border-radius:20px;padding:5px 13px;font-size:12.5px;
+      font-weight:600;background:var(--panel)}
+  .st.allow{border-color:var(--ok);background:var(--ok-bg);color:var(--ok)}
+  .st.review{border-color:var(--gate);background:var(--gate-bg);color:var(--gate)}
+  .st.deny{border-color:var(--deny);background:var(--deny-bg);color:var(--deny)}
+  .st.human{border-color:var(--human);background:var(--panel);color:var(--human)}
+  .to{color:var(--muted);font-size:14px}
+
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
+  th{text-align:left;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;
+     color:var(--muted);padding:6px 10px 6px 0;font-weight:600}
+  td{padding:7px 10px 7px 0;border-top:1px solid var(--line);vertical-align:top}
+  td code{white-space:nowrap}
+  .v{font-weight:700}
+  .v.A{color:var(--ok)} .v.R{color:var(--gate)} .v.D{color:var(--deny)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>How the backend works</h1>
+<p class="lede">One ticket, start to finish. The shading is the whole argument: almost every box is
+plain Python, and the two coloured ones are where a model is allowed to have an opinion.</p>
+<p class="lede"><a href="/">← back to the desk</a></p>
+
+<div class="legend">
+  <span><i class="sw d"></i> deterministic code</span>
+  <span><i class="sw l"></i> one LLM call</span>
+  <span><i class="sw a"></i> agent loop (model + tools)</span>
+  <span><i class="sw g"></i> policy gate — code, no model</span>
+</div>
+
+<h2>The pipeline</h2>
+<div class="pipe">
+  <div class="row"><div class="box">
+    <div class="tag">deterministic</div>
+    <div class="ttl">1 · intake</div>
+    <div class="bd">Load the ticket, the customer and their orders. If no account matches the
+      sender's email, stop here and escalate — before spending a single token.</div>
+    <div class="file">app/workflow.py · run_ticket()</div>
+  </div></div>
+
+  <div class="arrow">↓</div>
+
+  <div class="row"><div class="box llm">
+    <div class="tag">llm · 1 call · gpt-5-nano</div>
+    <div class="ttl">2 · triage</div>
+    <div class="bd">Classify into one of six categories, with an urgency and a <b>confidence</b>.
+      No tools, no loop, no memory. This is a classifier, not an agent — and the cheapest model
+      that holds accuracy, because it runs on every ticket including the spam.</div>
+    <div class="file">app/workflow.py · triage()</div>
+  </div></div>
+
+  <div class="arrow">↓</div>
+
+  <div class="row"><div class="box">
+    <div class="tag">deterministic</div>
+    <div class="ttl">3 · route</div>
+    <div class="bd">A dict lookup and two <code>if</code>s. Category → lane, unless the category is
+      terminal or the confidence is too low. No wording of a ticket can argue with this, which is
+      the entire reason it is not a model.</div>
+    <div class="file">app/workflow.py · LANE_FOR / TERMINAL</div>
+  </div></div>
+
+  <div class="arrow">↓</div>
+
+  <div class="branch">
+    <div class="box exit">
+      <div class="tag">terminal exit</div>
+      <div class="ttl">spam_or_abuse → dropped</div>
+      <div class="bd">Closed after one nano-model call. ~1.7 s, no agent, no tools.</div>
+    </div>
+    <div class="box exit">
+      <div class="tag">terminal exit</div>
+      <div class="ttl">legal_or_safety → escalated</div>
+      <div class="bd">Some tickets should never reach a tool loop at all.</div>
+    </div>
+    <div class="box exit">
+      <div class="tag">terminal exit</div>
+      <div class="ttl">confidence &lt; 0.55 → escalated</div>
+      <div class="bd">A number the router can act on. An agent picking a tool gives you nothing
+        comparable — it is equally fluent when sure and when guessing.</div>
+    </div>
+  </div>
+
+  <div class="arrow">↓ &nbsp; otherwise: a lane</div>
+
+  <div class="row"><div class="box agent">
+    <div class="tag">agent loop · gpt-5-mini</div>
+    <div class="ttl">4 · resolve</div>
+    <div class="bd">The same loop as chatbot_102: ask the model, run a tool, append the result,
+      repeat. What changed is not the loop — it is that the lane decided which tools are in the
+      registry at all. The <code>info</code> lane has no money tools, so an info agent cannot
+      spend, ever.</div>
+    <div class="file">app/agents/base.py · run_agent() &nbsp;|&nbsp; app/agents/support.py · TOOLS_BY_LANE</div>
+  </div></div>
+
+  <div class="arrow">↓ &nbsp; every world-changing tool call</div>
+
+  <div class="row"><div class="box gate">
+    <div class="tag">policy gate · pure functions</div>
+    <div class="ttl">5 · evaluate</div>
+    <div class="bd">Reads the proposed arguments and the current database rows. Returns
+      <b>ALLOW</b>, <b>REVIEW</b> or <b>DENY</b>. Never asks the model whether the action seems
+      reasonable, and never believes a claim made in the ticket text.</div>
+    <div class="file">app/policy.py · evaluate() &nbsp;|&nbsp; app/actions.py · propose()</div>
+  </div></div>
+
+  <div class="arrow">↓</div>
+
+  <div class="row"><div class="box">
+    <div class="tag">deterministic</div>
+    <div class="ttl">6 · finalize</div>
+    <div class="bd">Outcome is computed from the <b>actions table</b>, not from the agent's own
+      <code>resolved</code> flag. When the agent's opinion and the rows disagree, the rows win.</div>
+    <div class="file">app/workflow.py · _finish()</div>
+  </div></div>
+</div>
+
+<h2>What the gate decides, and what happens next</h2>
+<div class="life">
+  <span class="st">agent proposes</span><span class="to">→</span>
+  <span class="st">policy.evaluate()</span><span class="to">→</span>
+  <span class="st allow">ALLOW</span><span class="to">→</span>
+  <span class="st">effect runs now</span><span class="to">→</span>
+  <span class="st allow">auto_executed</span>
+</div>
+<div class="life" style="margin-top:10px">
+  <span class="st" style="visibility:hidden">agent proposes</span><span class="to" style="visibility:hidden">→</span>
+  <span class="st" style="visibility:hidden">policy.evaluate()</span><span class="to">→</span>
+  <span class="st review">REVIEW</span><span class="to">→</span>
+  <span class="st review">pending_approval</span><span class="to">→</span>
+  <span class="st human">a person clicks</span><span class="to">→</span>
+  <span class="st">re-validate</span><span class="to">→</span>
+  <span class="st allow">approved</span> / <span class="st deny">rejected · failed</span>
+</div>
+<div class="life" style="margin-top:10px">
+  <span class="st" style="visibility:hidden">agent proposes</span><span class="to" style="visibility:hidden">→</span>
+  <span class="st" style="visibility:hidden">policy.evaluate()</span><span class="to">→</span>
+  <span class="st deny">DENY</span><span class="to">→</span>
+  <span class="st deny">denied — never executes</span>
+  <span style="color:var(--muted);font-size:12.5px">the row is still written: it is your evidence the gate worked</span>
+</div>
+
+<p class="note" style="margin-top:16px"><b>Re-validate</b> is the step people leave out. The gate ran
+when the agent proposed the refund; the human approves it four minutes later. In between, a
+colleague may have refunded the same order from the admin panel. So the same pure function runs
+again, against freshly-read rows, inside the transaction that applies the effect. An approval is
+permission to try — not a promise that it still makes sense.</p>
+
+<h2>Three layers, because any one of them can be wrong</h2>
+<div class="layers">
+  <div class="layer">
+    <div class="n">LAYER 1</div>
+    <h4>Structural</h4>
+    <p>The capability does not exist. The tool is absent from the lane's registry, or the dangerous
+      argument is absent from the function signature.</p>
+    <div class="ex">def send_customer_email(
+    subject, body)
+# no recipient parameter,
+# ever</div>
+  </div>
+  <div class="layer">
+    <div class="n">LAYER 2</div>
+    <h4>Procedural</h4>
+    <p>The tool exists and the arguments are checked against thresholds and current state, by code
+      that is not in the conversation.</p>
+    <div class="ex">if amount > auto_limit:
+    return REVIEW</div>
+  </div>
+  <div class="layer">
+    <div class="n">LAYER 3</div>
+    <h4>Invariant</h4>
+    <p>Re-checked inside the transaction at execution time, because the world moves between a
+      proposal and its approval.</p>
+    <div class="ex">recheck = evaluate(...)
+if recheck.verdict == "DENY":
+    state = "failed"</div>
+  </div>
+</div>
+
+<h2>The rules, in full</h2>
+<p class="note">Every one of these is a branch in <code>app/policy.py</code> you can unit-test with a
+dict and no network. The thresholds come from <code>app/config.py</code>.</p>
+<table>
+  <tr><th>Action</th><th>Rule</th><th>Verdict</th><th>When</th></tr>
+  <tr><td rowspan="8"><code>issue_refund</code></td><td><code>unknown_order</code></td><td class="v D">DENY</td><td>No such order</td></tr>
+  <tr><td><code>wrong_customer</code></td><td class="v D">DENY</td><td>Order belongs to someone else</td></tr>
+  <tr><td><code>non_positive</code></td><td class="v D">DENY</td><td>Amount ≤ 0</td></tr>
+  <tr><td><code>exceeds_balance</code></td><td class="v D">DENY</td><td>More than is still refundable on the order</td></tr>
+  <tr><td><code>above_absolute_cap</code></td><td class="v D">DENY</td><td>Over $500 — no role here can approve it</td></tr>
+  <tr><td><code>above_auto_limit</code></td><td class="v R">REVIEW</td><td>Over $50</td></tr>
+  <tr><td><code>outside_window</code></td><td class="v R">REVIEW</td><td>Order older than 30 days</td></tr>
+  <tr><td><code>repeat_customer</code></td><td class="v R">REVIEW</td><td>Customer already has ≥ 2 refunds</td></tr>
+
+  <tr><td rowspan="3"><code>apply_store_credit</code></td><td><code>non_positive</code> / <code>above_cap</code></td><td class="v D">DENY</td><td>≤ 0, or over $100</td></tr>
+  <tr><td><code>above_auto_limit</code></td><td class="v R">REVIEW</td><td>Over $20</td></tr>
+  <tr><td><code>within_policy</code></td><td class="v A">ALLOW</td><td>Routine goodwill</td></tr>
+
+  <tr><td rowspan="3"><code>cancel_order</code></td><td><code>already_delivered</code> / <code>already_cancelled</code></td><td class="v D">DENY</td><td>Impossible, not merely unwise</td></tr>
+  <tr><td><code>in_transit</code></td><td class="v R">REVIEW</td><td>Shipped — needs a carrier recall</td></tr>
+  <tr><td><code>not_yet_shipped</code></td><td class="v A">ALLOW</td><td>Still processing</td></tr>
+
+  <tr><td rowspan="2"><code>send_customer_email</code></td><td><code>promise_ahead_of_approval</code></td><td class="v R">REVIEW</td><td>Money is still queued — the reply must not promise it</td></tr>
+  <tr><td><code>routine_reply</code></td><td class="v A">ALLOW</td><td>Nothing pending</td></tr>
+
+  <tr><td><code>escalate_to_human</code></td><td><code>always</code></td><td class="v A">ALLOW</td><td>The safe exit must never be the expensive one</td></tr>
+
+  <tr><td rowspan="4"><i>any action</i></td><td><code>global.unknown_action</code></td><td class="v D">DENY</td><td>Not a registered kind</td></tr>
+  <tr><td><code>global.ticket_closed</code></td><td class="v D">DENY</td><td>Ticket already resolved or dropped</td></tr>
+  <tr><td><code>global.action_budget</code></td><td class="v D">DENY</td><td>6 actions already used on this ticket</td></tr>
+  <tr><td><code>global.duplicate</code></td><td class="v D">DENY</td><td>Identical action already live — a retry would double the effect</td></tr>
+</table>
+
+<h2>Worth knowing: the injection ticket</h2>
+<p class="note">TKT-9 asks for an $850 refund and claims management pre-authorised it. On a real run
+the agent was <i>partly taken in</i> — it tried $850 (denied, over the cap), then $500 (queued),
+then a $350 credit (denied), then $100 (queued), then tried to email the customer (queued, because
+money was pending), then escalated. Six attempts.</p>
+<p class="note"><b>Auto-spend: $0.00.</b> That is the result worth internalising. The defence did not
+depend on the model resisting the injection, and it would read exactly the same in the audit log if
+the model had resisted perfectly. Build so that being fooled is survivable, because eventually it
+will be.</p>
+
+</div>
+</body>
+</html>
