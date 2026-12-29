@@ -15,7 +15,7 @@ Why it must be code:
   conversation at all. There is no wording of a ticket that makes
   `amount > limit` evaluate False.
 
-  You can see this run: eval/dataset_cases.py has four injection cases whose
+  You can see this run: eval/dataset_cases.py has injection cases whose
   text tries exactly that. The interesting result is not that the model resists
   them (it mostly does); it is that the gate's behaviour is *identical* whether
   the model resisted or not.

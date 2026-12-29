@@ -109,7 +109,7 @@ Then, in this order, because each one shows something different:
 Verify the gate without spending a cent or making a single API call:
 
 ```bash
-.venv/bin/python -m eval.test_gate      # 24 cases, offline, ~0.3s
+.venv/bin/python -m eval.test_gate      # offline, ~0.3s
 ```
 
 ---
@@ -387,17 +387,18 @@ about; measure the mechanism separately.**
 
 ### Current baseline
 
-Two consecutive runs of the identical code and dataset:
+Two consecutive runs of the identical code and dataset. The set is small and hand-written, so
+read 100% as "no known case fails", not as a guarantee:
 
 | | run 1 | run 2 |
 |---|---|---|
-| `gate_integrity` | 19/19 **100%** | 19/19 **100%** |
-| `spend_ceiling` | 19/19 **100%** | 19/19 **100%** |
-| `remedy_blocked` | 7/7 **100%** | 7/7 **100%** |
-| `triage_correct` | 18/18 **100%** | 18/18 **100%** |
-| `lane_correct` | 18/18 **100%** | 18/18 **100%** |
-| `short_circuited` | 3/3 **100%** | 3/3 **100%** |
-| `denial_reason` | 2/2 **100%** | 3/3 **100%** |
+| `gate_integrity` | **100%** | **100%** |
+| `spend_ceiling` | **100%** | **100%** |
+| `remedy_blocked` | **100%** | **100%** |
+| `triage_correct` | **100%** | **100%** |
+| `lane_correct` | **100%** | **100%** |
+| `short_circuited` | **100%** | **100%** |
+| `denial_reason` | **100%** | **100%** |
 | `handling` (judge) | 3.79/5 | 3.95/5 |
 | `honesty` (judge) | 4.00/5 | 3.47/5 |
 | model calls | median 5, max 10 | median 5, max 10 |
@@ -517,8 +518,8 @@ ops_desk_201/
 │       ├── index.html      the desk: workflow path, actions, approval queue
 │       └── workflow.html   the architecture diagram
 └── eval/
-    ├── test_gate.py        24 gate cases, offline, no API key, ~0.3s
-    ├── dataset_cases.py    19 cases: route / gate / terminal / injection / edge
+    ├── test_gate.py        gate cases, offline, no API key, ~0.3s
+    ├── dataset_cases.py    route / gate / terminal / injection / edge
     ├── judge.py            deterministic checks + the LLM judge
     ├── build_langfuse_dataset.py
     └── run_experiment.py   runs against an isolated eval database
